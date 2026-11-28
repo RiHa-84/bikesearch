@@ -1,0 +1,363 @@
+<!doctype html>
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bikesearch</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🚲</text></svg>">
+<link rel="stylesheet" href="/static/style.css">
+<script defer src="https://cdnjs.cloudflare.com/ajax/libs/alpinejs/3.14.1/cdn.min.js"></script>
+<script src="/static/app.js"></script>
+</head>
+<body x-data="kola()" x-init="init()" :class="{ 'no-scroll': showCompare || detail }">
+
+<header class="top">
+  <div class="brand">
+    <span class="logo">🚲</span>
+    <div>
+      <h1>Bikesearch</h1>
+      <div class="sub" x-text="lastRunText()"></div>
+    </div>
+  </div>
+  <div class="top-actions">
+    <label class="chk small" title="Znovu stáhnout i detaily (velikosti, sklad) všech produktů. Trvá déle.">
+      <input type="checkbox" x-model="fullRefresh"> úplný
+    </label>
+    <button class="btn primary" @click="startRefresh()" :disabled="status.running">
+      <span x-show="!status.running">⟳ Obnovit nabídku</span>
+      <span x-show="status.running">Stahuji…</span>
+    </button>
+  </div>
+</header>
+
+<section class="progress" x-show="status.running || showProgress" x-cloak>
+  <div class="progress-head">
+    <strong x-text="status.running ? 'Stahuji aktuální nabídku…' : 'Stahování dokončeno'"></strong>
+    <button class="link" x-show="!status.running" @click="showProgress=false">zavřít</button>
+  </div>
+  <div class="src-grid">
+    <template x-for="(st, key) in status.sources" :key="key">
+      <div class="src" :class="'st-' + stClass(st.status)">
+        <div class="src-name" x-text="st.label"></div>
+        <div class="src-state">
+          <span x-text="st.status"></span>
+          <span x-show="st.listed"> · <span x-text="st.listed"></span> položek</span>
+        </div>
+        <div class="bar" x-show="st.details_total"><i :style="`width:${100*st.details_done/Math.max(1,st.details_total)}%`"></i></div>
+        <div class="src-detail" x-show="st.details_total" x-text="`detaily ${st.details_done}/${st.details_total}`"></div>
+        <div class="src-detail" x-show="st.new || st.price_drops" x-text="`nové ${st.new} · zlevněno ${st.price_drops}`"></div>
+        <div class="src-err" x-show="st.error" x-text="st.error"></div>
+      </div>
+    </template>
+  </div>
+</section>
+
+<div class="layout">
+  <aside class="filters" :class="{ open: filtersOpen }">
+    <div class="filters-head">
+      <strong>Filtry</strong>
+      <button class="link" @click="resetFilters()">vyčistit</button>
+      <button class="link only-mobile" @click="filtersOpen=false">hotovo</button>
+    </div>
+
+    <div class="fgroup highlight">
+      <label class="flabel">Výška jezdce</label>
+      <div class="row">
+        <input type="number" min="120" max="210" x-model.number="f.height" class="num"> <span class="muted">cm</span>
+      </div>
+      <label class="flabel mt">Velikost rámu</label>
+      <select x-model="f.fit">
+        <option value="stock">Vhodná velikost skladem</option>
+        <option value="any">Vhodná velikost (i na objednávku)</option>
+        <option value="all">Nehlídat velikost</option>
+      </select>
+      <label class="chk"><input type="checkbox" x-model="f.unknownSize"> i kola bez údaje o velikosti</label>
+      <p class="hint">Velikost se posuzuje podle tabulky výrobce, kterou obchod uvádí. Kde chybí, podle orientační tabulky pro MTB (S ≈ 158–170 cm).</p>
+    </div>
+
+    <div class="fgroup">
+      <label class="flabel">Hledat</label>
+      <input type="search" x-model.debounce.250ms="f.q" placeholder="např. Kellys, Talon, Deore…">
+    </div>
+
+    <div class="fgroup">
+      <label class="flabel">Cena (Kč)</label>
+      <div class="row">
+        <input type="number" x-model.number="f.priceMin" placeholder="od" class="num">
+        <span>–</span>
+        <input type="number" x-model.number="f.priceMax" placeholder="do" class="num">
+      </div>
+      <label class="chk"><input type="checkbox" x-model="f.discount"> jen ve slevě</label>
+      <label class="chk"><input type="checkbox" x-model="f.starred"> jen oblíbené ★</label>
+    </div>
+
+    <div class="fgroup">
+      <label class="flabel">Typ kola</label>
+      <div class="pills">
+        <template x-for="o in opts.bikeType"><button :class="{on: f.bikeType.includes(o[0])}" @click="toggle('bikeType', o[0])" x-text="o[1]"></button></template>
+      </div>
+    </div>
+
+    <div class="fgroup">
+      <label class="flabel">Průměr kol</label>
+      <div class="pills">
+        <template x-for="o in opts.wheel"><button :class="{on: f.wheel.includes(o[0])}" @click="toggle('wheel', o[0])" x-text="o[1]"></button></template>
+      </div>
+    </div>
+
+    <div class="fgroup">
+      <label class="flabel">Odpružení</label>
+      <div class="pills">
+        <template x-for="o in opts.suspension"><button :class="{on: f.suspension.includes(o[0])}" @click="toggle('suspension', o[0])" x-text="o[1]"></button></template>
+      </div>
+    </div>
+
+    <div class="fgroup">
+      <label class="flabel">Brzdy</label>
+      <div class="pills">
+        <template x-for="o in opts.brakes"><button :class="{on: f.brakes.includes(o[0])}" @click="toggle('brakes', o[0])" x-text="o[1]"></button></template>
+      </div>
+    </div>
+
+    <div class="fgroup">
+      <label class="flabel">Vidlice</label>
+      <div class="pills">
+        <template x-for="o in opts.fork"><button :class="{on: f.fork.includes(o[0])}" @click="toggle('fork', o[0])" x-text="o[1]"></button></template>
+      </div>
+      <div class="row mt"><span class="muted">zdvih min.</span> <input type="number" x-model.number="f.travelMin" class="num" placeholder="mm"></div>
+    </div>
+
+    <div class="fgroup">
+      <label class="flabel">Převodníky vpředu</label>
+      <div class="pills">
+        <template x-for="o in opts.chainrings"><button :class="{on: f.chainrings.includes(o[0])}" @click="toggle('chainrings', o[0])" x-text="o[1]"></button></template>
+      </div>
+    </div>
+
+    <div class="fgroup">
+      <label class="flabel">Materiál rámu</label>
+      <div class="pills">
+        <template x-for="o in opts.material"><button :class="{on: f.material.includes(o[0])}" @click="toggle('material', o[0])" x-text="o[1]"></button></template>
+      </div>
+      <div class="row mt"><span class="muted">hmotnost max.</span> <input type="number" step="0.5" x-model.number="f.weightMax" class="num" placeholder="kg"></div>
+    </div>
+
+    <div class="fgroup">
+      <label class="flabel">Ostatní</label>
+      <label class="chk"><input type="checkbox" x-model="f.women"> jen dámská geometrie</label>
+      <label class="chk"><input type="checkbox" x-model="f.hideEbike"> skrýt elektrokola</label>
+      <label class="chk"><input type="checkbox" x-model="f.hideKids"> skrýt dětská kola (20–24″)</label>
+      <label class="chk"><input type="checkbox" x-model="f.unknownSpecs"> zahrnout kola s neznámým parametrem</label>
+      <p class="hint">Když parametr (např. brzdy) obchod neuvádí, kolo se při zapnutém filtru na tento parametr skryje. Zatržením ho ponecháte.</p>
+    </div>
+
+    <div class="fgroup">
+      <button class="flabel collapser" @click="showSources = !showSources">
+        Obchody <span class="muted" x-text="`(${Object.keys(sources).length - f.hideSources.length}/${Object.keys(sources).length})`"></span>
+        <span x-text="showSources ? '▴' : '▾'"></span>
+      </button>
+      <div x-show="showSources">
+        <div class="row small"><button class="link" @click="f.hideSources = []">všechny</button> · <button class="link" @click="f.hideSources = Object.keys(sources)">žádné</button></div>
+        <template x-for="(s, key) in sources" :key="key">
+          <label class="chk"><input type="checkbox" :checked="!f.hideSources.includes(key)" @change="toggle('hideSources', key)">
+            <span x-text="s.label"></span> <span class="muted" x-text="'(' + (countBySource[key]||0) + ')'"></span></label>
+        </template>
+        <p class="hint" x-show="Object.keys(blocked).length">Nedostupné pro automatické stahování:
+          <template x-for="(why, name) in blocked" :key="name"><span class="blocked" :title="why" x-text="name"></span></template>
+        </p>
+      </div>
+    </div>
+
+    <div class="fgroup" x-show="f.mode !== 'new'">
+      <label class="flabel">Bazar – lokalita obsahuje</label>
+      <input type="search" x-model.debounce.250ms="f.location" placeholder="např. Praha, Brno, 6…">
+    </div>
+
+    <div class="fgroup">
+      <label class="flabel">Značka</label>
+      <select multiple x-model="f.brands" class="brands">
+        <template x-for="b in brandList" :key="b[0]"><option :value="b[0]" x-text="`${b[0]} (${b[1]})`"></option></template>
+      </select>
+      <p class="hint">Ctrl/⌘ + klik pro více značek.</p>
+    </div>
+  </aside>
+
+  <main class="results">
+    <div class="toolbar">
+      <div class="tabs">
+        <button :class="{on: f.mode==='new'}" @click="setMode('new')">Nová kola</button>
+        <button :class="{on: f.mode==='bazar'}" @click="setMode('bazar')">Bazar</button>
+        <button :class="{on: f.mode==='all'}" @click="setMode('all')">Vše</button>
+      </div>
+      <button class="btn only-mobile" @click="filtersOpen=true">Filtry</button>
+      <div class="count"><strong x-text="view.length"></strong> <span x-text="f.group && f.mode!=='bazar' ? 'modelů' : 'nabídek'"></span>
+        <span class="muted" x-show="f.group && f.mode!=='bazar'" x-text="`(${filtered.length} nabídek)`"></span></div>
+      <div class="spacer"></div>
+      <label class="chk small" x-show="f.mode!=='bazar'"><input type="checkbox" x-model="f.group"> seskupit stejné modely</label>
+      <select x-model="f.sort" class="sort">
+        <option value="value">Nejlepší poměr cena/výbava</option>
+        <option value="price">Nejlevnější</option>
+        <option value="-price">Nejdražší</option>
+        <option value="-discount">Největší sleva</option>
+        <option value="-score">Nejlepší výbava</option>
+        <option value="weight">Nejlehčí</option>
+        <option value="-new">Nejnovější</option>
+      </select>
+    </div>
+
+    <div class="empty" x-show="loaded && all.length === 0" x-cloak>
+      <h2>Zatím žádná data</h2>
+      <p>Klikněte na <strong>Obnovit nabídku</strong>. První stažení trvá několik minut, protože u každého kola se načítají velikosti a sklad. Další obnovení jsou rychlejší.</p>
+    </div>
+    <div class="empty" x-show="loaded && all.length > 0 && view.length === 0" x-cloak>
+      <h2>Filtrům nic neodpovídá</h2>
+      <p>Zkuste povolit vhodnou velikost i na objednávku, zahrnout kola bez údaje o velikosti nebo zvýšit cenový strop.</p>
+    </div>
+
+    <div class="cards">
+      <template x-for="g in view.slice(0, limit)" :key="g.key">
+        <article class="card" :class="{ muted: g.best.fitState === 'no' || g.best.fitState === 'unknown' }">
+          <div class="card-img" @click="openDetail(g)">
+            <img :src="g.best.image" loading="lazy" referrerpolicy="no-referrer" alt="" @error="$el.style.visibility='hidden'">
+            <div class="badges">
+              <span class="badge sale" x-show="g.best.discount_pct" x-text="`−${g.best.discount_pct} %`"></span>
+              <span class="badge drop" x-show="g.best.dropped" title="Cena klesla od minulého stažení">↓ zlevněno</span>
+              <span class="badge new" x-show="g.best.isNew">nové</span>
+              <span class="badge bazar" x-show="g.best.is_bazar">bazar</span>
+            </div>
+          </div>
+          <div class="card-body">
+            <div class="card-top">
+              <div class="title" @click="openDetail(g)">
+                <div class="brandname" x-text="g.best.brand"></div>
+                <h3 x-text="g.best.name"></h3>
+              </div>
+              <button class="star" :class="{on: g.best.starred}" @click="toggleStar(g.best)" :title="g.best.starred ? 'Odebrat z oblíbených' : 'Přidat do oblíbených'">★</button>
+            </div>
+            <div class="specs" x-text="specLine(g.best)"></div>
+
+            <div class="sizes" x-show="g.best.variants.length">
+              <template x-for="v in g.best.variants">
+                <span class="size" :class="sizeClass(v)" :title="sizeTitle(v)" x-text="v.size || v.size_raw"></span>
+              </template>
+            </div>
+            <div class="fitnote" x-text="fitText(g.best)"></div>
+
+            <div class="price-row">
+              <div>
+                <span class="price" x-text="money(g.best.price)"></span>
+                <span class="orig" x-show="g.best.price_orig" x-text="money(g.best.price_orig)"></span>
+              </div>
+              <div class="score" :title="scoreTitle(g.best)" x-show="!g.best.is_bazar || g.best.score">
+                výbava <b x-text="g.best.score"></b>
+              </div>
+            </div>
+            <div class="meta">
+              <span x-text="sourceLabel(g.best.source)"></span>
+              <span x-show="g.best.is_bazar && g.best.location"> · <span x-text="g.best.location"></span></span>
+              <span x-show="g.best.is_bazar && g.best.posted"> · <span x-text="g.best.posted"></span></span>
+              <span x-show="!g.best.is_bazar && g.best.availability"> · <span x-text="g.best.availability"></span></span>
+              <span x-show="g.best.price_min && g.best.price_min < g.best.price"> · nejníže <span x-text="money(g.best.price_min)"></span></span>
+            </div>
+            <div class="offers" x-show="g.offers.length > 1">
+              <div class="offers-head" x-text="`${g.offers.length} nabídky v obchodech, od ${money(g.best.price)}`"></div>
+              <template x-for="o in g.offers.slice(0, 4)" :key="o.id">
+                <a class="offer" :href="o.url" target="_blank" rel="noopener">
+                  <span x-text="sourceLabel(o.source)"></span>
+                  <span class="offer-sizes" x-text="fitSizesText(o)"></span>
+                  <b x-text="money(o.price)"></b>
+                </a>
+              </template>
+            </div>
+            <div class="actions">
+              <a class="btn primary small" :href="g.best.url" target="_blank" rel="noopener">Do obchodu ↗</a>
+              <button class="btn small" @click="openDetail(g)">Detail</button>
+              <label class="chk small cmp"><input type="checkbox" :checked="compare.includes(g.best.id)" @change="toggleCompare(g.best.id)"> porovnat</label>
+            </div>
+          </div>
+        </article>
+      </template>
+    </div>
+    <div class="more" x-show="view.length > limit">
+      <button class="btn" @click="limit += 60">Zobrazit další (<span x-text="view.length - limit"></span>)</button>
+    </div>
+  </main>
+</div>
+
+<div class="cmpbar" x-show="compare.length" x-cloak>
+  <span><b x-text="compare.length"></b> vybráno k porovnání (max. 4)</span>
+  <button class="btn primary small" @click="openCompare()" :disabled="compare.length < 2">Porovnat</button>
+  <button class="link" @click="compare=[]">zrušit</button>
+</div>
+
+<div class="modal" x-show="showCompare" x-cloak @keydown.escape.window="showCompare=false" @click.self="showCompare=false">
+  <div class="modal-box wide">
+    <div class="modal-head"><h2>Porovnání</h2><button class="link" @click="showCompare=false">zavřít ✕</button></div>
+    <div class="cmp-wrap">
+      <table class="cmp" x-html="showCompare ? compareHtml() : ''" @click="onCompareClick($event)"></table>
+    </div>
+    <p class="hint">Zvýrazněné řádky se liší. Zelená buňka je nejlepší hodnota v řádku.</p>
+  </div>
+</div>
+
+<div class="modal" x-show="detail" x-cloak @keydown.escape.window="detail=null" @click.self="detail=null">
+  <div class="modal-box" x-show="detail">
+    <template x-if="detail">
+      <div>
+        <div class="modal-head"><h2 x-text="detail.best.name"></h2><button class="link" @click="detail=null">zavřít ✕</button></div>
+        <div class="detail-grid">
+          <img :src="detail.best.image" referrerpolicy="no-referrer" alt="" class="detail-img">
+          <div>
+            <div class="price big" x-text="money(detail.best.price)"></div>
+            <div class="orig" x-show="detail.best.price_orig" x-text="'původně ' + money(detail.best.price_orig)"></div>
+            <div class="history">
+              <div class="flabel">Vývoj ceny</div>
+              <div x-html="sparkline(history)"></div>
+              <div class="muted small" x-text="historyText()"></div>
+            </div>
+            <div class="flabel mt">Velikosti</div>
+            <table class="sizes-tbl" x-show="detail.best.variants.length">
+              <tr><th>Velikost</th><th>Výška jezdce</th><th>Dostupnost</th></tr>
+              <template x-for="v in detail.best.variants">
+                <tr :class="sizeClass(v)">
+                  <td x-text="v.size_raw + (v.size && v.size !== v.size_raw ? ` (${v.size})` : '')"></td>
+                  <td x-text="v.rider_min ? `${v.rider_min}–${v.rider_max} cm` + (v.height_src==='orientačně' ? ' *' : '') : '?'"></td>
+                  <td x-text="v.availability || (v.in_stock === null ? 'neuvedeno' : v.in_stock ? 'skladem' : 'není skladem')"></td>
+                </tr>
+              </template>
+            </table>
+            <p class="hint" x-show="detail.best.variants.some(v => v.height_src==='orientačně')">* orientačně podle obecné tabulky – ověřte tabulku velikostí výrobce.</p>
+            <div class="flabel mt">Poznámka</div>
+            <textarea x-model="detail.best.note" @change="saveNote(detail.best)" rows="2" placeholder="např. zavolat, jestli mají S skladem…"></textarea>
+            <div class="actions"><a class="btn primary" :href="detail.best.url" target="_blank" rel="noopener">Otevřít v obchodě ↗</a></div>
+          </div>
+        </div>
+        <div class="flabel mt">Výbava – skóre <span x-text="detail.best.score"></span></div>
+        <ul class="why"><template x-for="w in detail.best.score_why"><li x-text="w"></li></template>
+          <li x-show="!detail.best.score_why.length" class="muted">Z dostupných údajů nelze body přidělit.</li></ul>
+        <div x-show="detail.best.is_bazar && detail.best.description">
+          <div class="flabel mt">Text inzerátu</div>
+          <p class="desc" x-text="detail.best.description"></p>
+        </div>
+        <div x-show="Object.keys(detail.best.params).length">
+          <div class="flabel mt">Parametry z obchodu</div>
+          <table class="params">
+            <template x-for="(v, k) in detail.best.params" :key="k"><tr><td x-text="k"></td><td x-text="v"></td></tr></template>
+          </table>
+        </div>
+        <div x-show="detail.offers.length > 1">
+          <div class="flabel mt">Všechny nabídky tohoto modelu</div>
+          <table class="params">
+            <template x-for="o in detail.offers" :key="o.id">
+              <tr><td x-text="sourceLabel(o.source)"></td><td x-text="fitSizesText(o)"></td>
+                <td><b x-text="money(o.price)"></b></td><td><a :href="o.url" target="_blank" rel="noopener" class="link">otevřít ↗</a></td></tr>
+            </template>
+          </table>
+        </div>
+      </div>
+    </template>
+  </div>
+</div>
+
+</body>
+</html>
